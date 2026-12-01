@@ -8,6 +8,8 @@ struct ItemDetailView: View {
     @EnvironmentObject private var sync: SyncEngine
     let item: Assignment
     @State private var editing = false
+    @State private var explanation: String?
+    @State private var explaining = false
 
     var body: some View {
         NavigationStack {
@@ -49,6 +51,19 @@ struct ItemDetailView: View {
                         Text(b).font(.body).textSelection(.enabled)
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: 14).fill(.quaternary.opacity(0.4)))
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                            Task { explaining = true; explanation = await OrbitAI.shared.summarize(item); explaining = false }
+                        } label: {
+                            Label(explaining ? "Thinking…" : "Explain with Orbit AI", systemImage: "sparkles")
+                        }
+                        .buttonStyle(.bordered).disabled(explaining)
+                        if let e = explanation {
+                            Text(e).font(.callout).textSelection(.enabled)
+                                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [.purple.opacity(0.12), Orbit.signal.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                        }
                     }
                     if let n = item.notes, !n.isEmpty {
                         Text("Your notes").font(.headline)

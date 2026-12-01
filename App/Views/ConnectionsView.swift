@@ -17,11 +17,66 @@ struct ConnectionsView: View {
     @State private var announceUpdates = NotificationScheduler.shared.announceUpdates
     @State private var copied = false
     @AppStorage("liveActivityOn") private var liveOn = true
+    @StateObject private var updater = UpdateChecker.shared
+    @StateObject private var ai = OrbitAI.shared
+    @State private var apiKey = ""
+    @State private var keySaved = false
+    @Environment(\.openURL) private var openURL
 
     private var store: UserDefaults { sync.defaults }
 
     var body: some View {
         Form {
+            Section {
+                LabeledContent("Installed", value: "\(updater.currentVersion) (build \(updater.currentBuild))")
+                if let r = updater.available {
+                    LabeledContent("Available", value: "\(r.version) (build \(r.build))")
+                    if !r.notes.isEmpty { Text(r.notes).font(.footnote).foregroundStyle(.secondary) }
+                    Button { if let u = updater.sideStoreInstall { openURL(u) } } label: { Label("Install update with SideStore", systemImage: "arrow.down.circle.fill") }
+                    Button { if let u = updater.altStoreInstall { openURL(u) } } label: { Label("Install update with AltStore", systemImage: "arrow.down.circle") }
+                    Link(destination: updater.directDownload) { Label("Download the IPA", systemImage: "square.and.arrow.down") }
+                } else {
+                    LabeledContent("Status", value: updater.checking ? "Checking…" : updater.error ?? "Up to date")
+                }
+                Button { Task { await updater.check() } } label: { Label("Check for updates", systemImage: "arrow.clockwise") }
+                Button { if let u = updater.sideStoreAddSource { openURL(u) } } label: { Label("Add Orbit to SideStore (auto-updates)", systemImage: "plus.app") }
+                Button { if let u = updater.altStoreAddSource { openURL(u) } } label: { Label("Add Orbit to AltStore", systemImage: "plus.app") }
+            } header: { Text("Updates") } footer: {
+                Text("Once Orbit's source is added in SideStore, every new version shows up in SideStore and installs on the phone, with no computer. Fixes to the Schoology reader and filters download automatically on every sync.")
+            }
+
+            Section {
+                Picker("Engine", selection: Binding(get: { ai.engine }, set: { ai.engine = $0 })) {
+                    ForEach(OrbitAI.Engine.allCases) { e in Text(e.label).tag(e) }
+                }
+                LabeledContent("Apple Intelligence", value: ai.appleStatus)
+                LabeledContent("Using now", value: ai.activeEngine.label)
+                SecureField(ai.hasClaudeKey ? "Claude API key saved (paste to replace)" : "Claude API key (sk-ant-…)", text: $apiKey)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                HStack {
+                    Button(keySaved ? "Saved" : "Save key") { Keychain.set(apiKey.trimmingCharacters(in: .whitespacesAndNewlines), for: "anthropicKey"); apiKey = ""; keySaved = true; ai.objectWillChange.send() }
+                        .disabled(apiKey.isEmpty)
+                    if ai.hasClaudeKey { Button("Remove key", role: .destructive) { Keychain.set("", for: "anthropicKey"); ai.objectWillChange.send() } }
+                }
+                Picker("Claude model", selection: Binding(get: { ai.claudeModel }, set: { ai.claudeModel = $0 })) {
+                    Text("Haiku (fast, cheapest)").tag("claude-haiku-5-5")
+                    Text("Sonnet (smarter)").tag("claude-sonnet-5-5")
+                }
+            } header: { Text("Orbit AI") } footer: {
+                Text("Apple Intelligence runs on the phone for free (iPhone 15 Pro or newer, iOS 26). Otherwise add an Anthropic API key from console.anthropic.com; usage is billed to that account. With neither, Orbit uses its offline planner.")
+            }
+
+            Section {
+                LabeledContent("Ignoring work due before", value: RemoteConfig.current.cutoff.formatted(date: .abbreviated, time: .omitted))
+                LabeledContent("Ignoring periods", value: RemoteConfig.current.ignorePeriods.prefix(3).joined(separator: ", "))
+                LabeledContent("Schoology groups", value: RemoteConfig.current.ignoreGroups ? "Hidden" : "Shown")
+            } header: { Text("Filters") } footer: {
+                Text("MP1 ended 11/11, so its assignments are skipped and older items are cleared. These rules update automatically.")
+            }
+
             Section {
                 LabeledContent("Status", value: label(store.string(forKey: SyncEngine.schoologyStatusKey)))
                 if let last = sync.lastSync {
@@ -91,7 +146,7 @@ struct ConnectionsView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Connections")
+        .navigationTitle("Settings")
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .sheet(isPresented: $showSchoology) { SchoologySignInView().environmentObject(sync) }
         .sheet(isPresented: $showGenesis) { GenesisBrowserView() }

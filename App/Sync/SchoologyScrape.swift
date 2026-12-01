@@ -9,6 +9,8 @@ struct CrawlLink: Codable, Hashable {
     var heading: String      // nearest date header above it (upcoming lists)
     var overdue: Bool        // inside an "overdue" block
     var course: String       // nearest course name around it
+    var group: Bool?         // belongs to a Schoology group, not a course
+    var period: String?      // grading-period label above it (grades page)
 }
 
 struct CrawlPost: Codable, Hashable {
@@ -18,6 +20,7 @@ struct CrawlPost: Codable, Hashable {
     var body: String
     var time: String
     var href: String
+    var group: Bool?
 }
 
 struct CrawlPage: Codable {
@@ -43,6 +46,7 @@ struct ScrapedItem: Equatable {
     var author: String?
     var postedAt: Date?
     var url: URL?
+    var period: String? = nil
 }
 
 // MARK: - Turning pages into items
@@ -108,7 +112,7 @@ enum SchoologyClassifier {
         return names
     }
 
-    static func classify(_ pages: [CrawlPage], now: Date = Date()) -> [ScrapedItem] {
+    static func classify(_ pages: [CrawlPage], now: Date = Date(), ignoreGroups: Bool = true) -> [ScrapedItem] {
         let courses = courseNames(pages)
         var items: [String: ScrapedItem] = [:]
         var order: [String] = []
@@ -123,6 +127,7 @@ enum SchoologyClassifier {
                 if (o.body ?? "").count < (n.body ?? "").count { o.body = n.body }
                 if o.author == nil { o.author = n.author }
                 if o.postedAt == nil { o.postedAt = n.postedAt }
+                if o.period == nil { o.period = n.period }
                 items[n.id] = o
             } else {
                 items[n.id] = n; order.append(n.id)
@@ -137,6 +142,7 @@ enum SchoologyClassifier {
 
             for l in page.links {
                 guard let u = URL(string: l.href), u.host?.hasSuffix("schoology.com") == true, let kn = kind(for: u.path) else { continue }
+                if ignoreGroups && (l.group == true || u.path.contains("/group/")) { continue }
                 let (k, num) = kn
                 let title = cleanTitle(l.text)
                 let ctx = l.ctx
@@ -157,11 +163,14 @@ enum SchoologyClassifier {
                 canonical.path = u.path
                 merge(ScrapedItem(id: "sch-\(k.rawValue)-\(num)", kind: k, title: isGeneric(title) ? firstLine(ctx) : title,
                                   course: course, due: due, isMissing: missing, grade: grade,
-                                  body: k == .message ? ctx : nil, author: nil, postedAt: nil, url: canonical.url))
+                                  body: k == .message ? ctx : nil, author: nil, postedAt: nil, url: canonical.url,
+                                  period: (l.period?.isEmpty == false) ? l.period : nil))
             }
 
             let feedKind: ItemKind = pu.path.contains("/messages") ? .message : pu.path.contains("notification") ? .notification : .update
+            if ignoreGroups && pu.path.contains("/group/") { continue }
             for p in page.posts {
+                if ignoreGroups && p.group == true { continue }
                 let body = p.body.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard body.count >= 3 else { continue }
                 let key = p.id.isEmpty ? stableHash(p.author + "|" + String(body.prefix(120))) : p.id

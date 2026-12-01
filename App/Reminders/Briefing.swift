@@ -75,4 +75,6 @@ final class AppRouter: ObservableObject {
     static let shared = AppRouter()
     @Published var selectedID: String?
     @Published var showAdd = false
+    @Published var showSettings = false
+    @Published var showSignIn = false
 }

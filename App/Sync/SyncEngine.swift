@@ -33,12 +33,16 @@ final class SyncEngine: ObservableObject {
         defer { isSyncing = false; status = "" }
         var changed = 0
         lastError = nil
+        status = "Checking for updates…"
+        let cfg = await RemoteConfig.refresh()
+        purgeIgnored(cfg)
+        Task { await UpdateChecker.shared.check() }
 
         // 1. Schoology, the whole account
         do {
             SchoologyCrawler.shared.progress = { [weak self] s in self?.status = s }
-            let pages = try await SchoologyCrawler.shared.crawl(maxCourses: light ? 6 : 16, includeMaterials: !light)
-            let items = SchoologyClassifier.classify(pages)
+            let pages = try await SchoologyCrawler.shared.crawl(maxCourses: light ? 6 : cfg.maxCourses, includeMaterials: !light)
+            let items = SchoologyClassifier.classify(pages, ignoreGroups: cfg.ignoreGroups).filter { Self.keep($0, cfg) }
             changed += importSchoology(items, fullPass: !light)
             defaults.set("ok", forKey: Self.schoologyStatusKey)
             defaults.set(items.count, forKey: Self.lastCountKey)
@@ -124,6 +128,28 @@ final class SyncEngine: ObservableObject {
         return changed
     }
 
+    // MARK: - Marking-period cutoff, groups, ignore rules
+
+    static func keep(_ s: ScrapedItem, _ cfg: RemoteConfig) -> Bool {
+        if cfg.isIgnoredTitle(s.title) { return false }
+        if let p = s.period, cfg.isIgnoredPeriod(p) { return false }
+        if s.kind.isWork || s.kind == .event, let d = s.due, d < cfg.cutoff { return false }
+        if s.kind.isFeed, let p = s.postedAt, p < cfg.cutoff { return false }
+        return true
+    }
+
+    /// Removes stored items that the current rules ignore (MP1 work, old posts).
+    func purgeIgnored(_ cfg: RemoteConfig) {
+        let all = (try? context.fetch(FetchDescriptor<Assignment>())) ?? []
+        var removed = 0
+        for a in all where a.source != .manual {
+            let oldWork = (a.isWork || a.kind == .event) && (a.due.map { $0 < cfg.cutoff } ?? false)
+            let oldFeed = a.kind.isFeed && (a.postedAt.map { $0 < cfg.cutoff } ?? false)
+            if oldWork || oldFeed || cfg.isIgnoredTitle(a.title) { context.delete(a); removed += 1 }
+        }
+        if removed > 0 { try? context.save() }
+    }
+
     // MARK: - Calendar feed (optional backup)
 
     var feedURLString: String {
@@ -144,7 +170,7 @@ final class SyncEngine: ObservableObject {
         var changed = 0
         let horizon = Date().addingTimeInterval(-14 * 86400)
         for e in events {
-            guard let start = e.start, start > horizon else { continue }
+            guard let start = e.start, start > horizon, start >= RemoteConfig.current.cutoff else { continue }
             // Prefer the crawler's record when the feed points at the same Schoology page.
             if let u = e.url, let kn = SchoologyClassifier.kind(for: u.path) {
                 let (k, num) = kn
@@ -179,7 +205,11 @@ final class SyncEngine: ObservableObject {
         var missing = 0, upcoming = 0
         var newlyMissing: [ScrapedItem] = []
         let today = Calendar.current.startOfDay(for: Date())
+        let cfg = RemoteConfig.current
         for g in parsed {
+            if let p = g.period, cfg.isIgnoredPeriod(p) { continue }
+            if let d = g.due, d < cfg.cutoff { continue }
+            if cfg.isIgnoredTitle(g.title) { continue }
             guard g.isMissing || (g.due ?? .distantPast) >= today else { continue }
             if let twin = existing.first(where: { $0.source == .schoology && $0.kind.isWork && Self.similar($0.title, g.title) }) {
                 if g.isMissing && !twin.isMissing { twin.isMissing = true; twin.updatedAt = Date() }

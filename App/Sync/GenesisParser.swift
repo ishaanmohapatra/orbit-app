@@ -10,6 +10,7 @@ struct GenesisAssignment: Equatable {
     var due: Date?
     var isMissing: Bool
     var points: String?
+    var period: String? = nil
 }
 
 enum GenesisParser {
@@ -27,7 +28,8 @@ enum GenesisParser {
             let rowText = cells.joined(separator: " ").lowercased()
             let missing = rowText.contains("missing") || rowText.contains("not turned in")
             let points = rest.dropFirst(2).first(where: { $0.range(of: #"\d+(\.\d+)?\s*/\s*\d+"#, options: .regularExpression) != nil })
-            out.append(GenesisAssignment(title: title, course: course, due: date(in: cells[dateIdx], now: now), isMissing: missing, points: points))
+            let period = cells.first { $0.range(of: #"^(mp|q|marking period|quarter)\s*\d"#, options: [.regularExpression, .caseInsensitive]) != nil }
+            out.append(GenesisAssignment(title: title, course: course, due: date(in: cells[dateIdx], now: now), isMissing: missing, points: points, period: period))
         }
         return out
     }

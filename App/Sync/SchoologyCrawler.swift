@@ -46,7 +46,7 @@ final class SchoologyCrawler: NSObject, WKNavigationDelegate {
         guard home.loggedIn else { throw CrawlError.notSignedIn }
         pages.append(home)
 
-        for path in ["/home/upcoming", "/home/recent_activity", "/home/notifications", "/messages", "/grades/grades", "/courses"] {
+        for path in ["/home/upcoming", "/home/recent_activity", "/home/notifications", "/messages", "/grades/grades", "/courses"] + RemoteConfig.current.extraPages {
             progress?("Reading \(path)…")
             if let p = try? await visit(path, in: w, settle: 2.0), p.loggedIn { pages.append(p) }
         }
@@ -75,7 +75,8 @@ final class SchoologyCrawler: NSObject, WKNavigationDelegate {
         // Scroll once so lazy feeds load a second batch.
         _ = try? await w.evaluateJavaScript("window.scrollTo(0, document.body.scrollHeight); true")
         try? await Task.sleep(nanoseconds: 700_000_000)
-        guard let json = try await w.evaluateJavaScript(Self.extractor) as? String,
+        let remote = RemoteConfig.current.extractorJS
+        guard let json = try await w.evaluateJavaScript(remote.isEmpty ? Self.extractor : remote) as? String,
               let data = json.data(using: .utf8) else { throw URLError(.cannotParseResponse) }
         return try JSONDecoder().decode(CrawlPage.self, from: data)
     }
@@ -182,6 +183,27 @@ final class SchoologyCrawler: NSObject, WKNavigationDelegate {
         return '';
       }
 
+      var PERIOD = /(marking period|quarter|semester|trimester|term|\bmp|\bq)\s*-?\s*\d\b/i;
+      function periodOf(el) {
+        var cur = el;
+        for (var d = 0; d < 14 && cur; d++) {
+          var cls = (cur.className && cur.className.toString) ? cur.className.toString() : '';
+          if (/period|grading/i.test(cls)) {
+            var t0 = cur.querySelector('[class*="title"],th,td,h2,h3,h4');
+            var tt = t0 ? (t0.innerText || '').trim() : '';
+            if (tt && tt.length < 80 && PERIOD.test(tt)) return tt;
+          }
+          var sib = cur.previousElementSibling, steps = 0;
+          while (sib && steps < 80) {
+            var t = (sib.innerText || '').trim();
+            if (t && t.length < 80 && PERIOD.test(t)) return t;
+            sib = sib.previousElementSibling; steps++;
+          }
+          cur = cur.parentElement;
+        }
+        return '';
+      }
+
       var links = [], seen = {};
       document.querySelectorAll('a[href]').forEach(function (a) {
         var href = abs(a.getAttribute('href'));
@@ -189,13 +211,16 @@ final class SchoologyCrawler: NSObject, WKNavigationDelegate {
         var c = ctxOf(a);
         var key = href + '|' + (a.innerText || '').trim();
         if (seen[key]) return; seen[key] = 1;
+        var crs = courseOf(a);
         links.push({
           href: href,
           text: clip(a.innerText || a.getAttribute('title') || '', 200),
           ctx: clip(c.innerText, 800),
           heading: headingOf(c),
           overdue: !!a.closest('[class*="overdue"],[id*="overdue"],[class*="late"]'),
-          course: courseOf(a)
+          course: crs,
+          group: !crs && !!(c.querySelector && c.querySelector('a[href*="/group/"]')),
+          period: location.pathname.indexOf('/grades') === 0 ? periodOf(c) : ''
         });
       });
 
@@ -218,7 +243,8 @@ final class SchoologyCrawler: NSObject, WKNavigationDelegate {
           course: crs ? clip(crs.innerText, 120) : '',
           body: clip(body ? body.innerText : text, 4000),
           time: time ? clip(time.innerText, 80) : '',
-          href: link ? abs(link.getAttribute('href')) : ''
+          href: link ? abs(link.getAttribute('href')) : '',
+          group: !!el.querySelector('a[href*="/group/"]') && !el.querySelector('a[href*="/course/"]')
         });
       });
 

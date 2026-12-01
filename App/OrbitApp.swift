@@ -18,7 +18,7 @@ struct OrbitApp: App {
 
     var body: some Scene {
         WindowGroup {
-            DashboardView()
+            RootView()
                 .environmentObject(sync)
                 .environmentObject(router)
                 .task {

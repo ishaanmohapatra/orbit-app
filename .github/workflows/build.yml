@@ -1,16 +1,27 @@
 name: Build Orbit
 on:
   push:
+    branches: [main]
+    paths-ignore: ["config/**", "README.md"]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 45
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+      MARKETING: "2.0"
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app || sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | tail -1)"
+      - name: Select newest Xcode (26 for Apple Intelligence)
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$X" ] && X=$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)
+          echo "Using $X"; sudo xcode-select -s "$X"; xcodebuild -version
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project
@@ -21,7 +32,8 @@ jobs:
           set -o pipefail
           xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
             -destination 'generic/platform=iOS' -archivePath build/Orbit.xcarchive archive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee build/ios.log | grep -E "error:|warning: unre|BUILD|ARCHIVE" || true
+            CURRENT_PROJECT_VERSION=$BUILD_NUMBER MARKETING_VERSION=$MARKETING \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee build/ios.log | grep -E "error:|BUILD|ARCHIVE" || true
           test -d build/Orbit.xcarchive/Products/Applications/Orbit.app
       - name: Package IPA
         run: |
@@ -35,9 +47,50 @@ jobs:
           set -o pipefail
           xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath build/mac \
+            CURRENT_PROJECT_VERSION=$BUILD_NUMBER MARKETING_VERSION=$MARKETING \
             CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" 2>&1 | tee build/mac.log | grep -E "error:|BUILD" || true
           APP=$(find build/mac/Build/Products/Release -maxdepth 1 -name "Orbit.app" | head -1)
           test -n "$APP" && ditto -c -k --keepParent "$APP" build/Orbit-mac.zip
+
+      - name: Write update feeds
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime
+          repo = os.environ["GITHUB_REPOSITORY"]; n = int(os.environ["BUILD_NUMBER"]); ver = os.environ["MARKETING"]
+          msg = os.popen("git log -1 --pretty=%s").read().strip()
+          tag = f"build-{n}"
+          ipa = f"https://github.com/{repo}/releases/download/{tag}/Orbit.ipa"
+          size = os.path.getsize("build/Orbit.ipa")
+          now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+          json.dump({"version": ver, "build": n, "date": now, "notes": msg, "ipa": ipa}, open("build/version.json", "w"))
+          src = {
+            "name": "Orbit", "identifier": "com.mohapatra.orbit.source",
+            "sourceURL": f"https://github.com/{repo}/releases/latest/download/source.json",
+            "iconURL": f"https://raw.githubusercontent.com/{repo}/main/App/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+            "tintColor": "FF4F00",
+            "apps": [{
+              "name": "Orbit", "bundleIdentifier": "com.mohapatra.orbit", "developerName": "Orbit",
+              "subtitle": "Every Schoology assignment, with reminders",
+              "localizedDescription": "Reads your whole Schoology account, tracks missing work, reminds you until it's done, and answers questions about your classes.",
+              "iconURL": f"https://raw.githubusercontent.com/{repo}/main/App/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+              "tintColor": "FF4F00",
+              "version": f"{ver}.{n}", "versionDate": now, "versionDescription": msg, "downloadURL": ipa, "size": size,
+              "versions": [{"version": f"{ver}.{n}", "buildVersion": str(n), "date": now, "localizedDescription": msg,
+                            "downloadURL": ipa, "size": size, "minOSVersion": "17.0"}],
+              "appPermissions": {"entitlements": [], "privacy": {}}
+            }],
+            "news": []
+          }
+          json.dump(src, open("build/source.json", "w"), indent=1)
+          PY
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FILES="build/Orbit.ipa build/version.json build/source.json"
+          [ -f build/Orbit-mac.zip ] && FILES="$FILES build/Orbit-mac.zip"
+          gh release create "build-$BUILD_NUMBER" $FILES --title "Orbit $MARKETING ($BUILD_NUMBER)" --notes "$(git log -1 --pretty=%B)" --latest
 
       - name: Upload logs
         if: always()

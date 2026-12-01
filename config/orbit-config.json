@@ -1,0 +1,13 @@
+{
+  "configVersion": 1,
+  "cutoffDate": "2026-11-12",
+  "ignorePeriods": ["MP1", "MP 1", "Q1", "Marking Period 1", "Quarter 1", "1st Quarter", "First Quarter"],
+  "ignoreGroups": true,
+  "ignoreTitlePatterns": [],
+  "extraPages": [],
+  "maxCourses": 16,
+  "nagHoursDefault": 2,
+  "announcement": "",
+  "aiSystemPrompt": "",
+  "extractorJS": ""
+}
