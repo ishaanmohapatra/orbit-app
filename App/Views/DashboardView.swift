@@ -92,7 +92,9 @@ struct DashboardView: View {
             }
             .onChange(of: all.map(\.updatedAt)) { _, _ in Task { await sync.afterChange() } }
             .safeAreaInset(edge: .bottom) { statusBar }
-            .onAppear {
+            .task {
+                // Wait for the notification prompt to clear before showing sign-in.
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
                 if (sync.defaults.string(forKey: SyncEngine.schoologyStatusKey) ?? "") != "ok" && all.isEmpty { showSignIn = true }
             }
         }

@@ -18,7 +18,9 @@ final class GenesisBrowser: NSObject, ObservableObject, WKNavigationDelegate {
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        webView = WKWebView(frame: .zero, configuration: config)
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 700), configuration: config)
+        webView.customUserAgent = SchoologySignIn.desktopAgent
         super.init()
         webView.navigationDelegate = self
         webView.load(URLRequest(url: Self.home))
