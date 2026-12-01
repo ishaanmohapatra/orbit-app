@@ -77,4 +77,7 @@ final class AppRouter: ObservableObject {
     @Published var showAdd = false
     @Published var showSettings = false
     @Published var showSignIn = false
+    @Published var showPlanner = false
+    @Published var focusID: String?
+    @Published var showFocus = false
 }

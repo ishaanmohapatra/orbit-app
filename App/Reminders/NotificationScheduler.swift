@@ -33,6 +33,15 @@ final class NotificationScheduler: NSObject, UNUserNotificationCenterDelegate {
         set { defaults.set(newValue, forKey: "announceUpdates") }
     }
 
+    static let nudges = [
+        "Knock one out now; it'll take less time than you think.",
+        "20 focused minutes clears most of these. You've got this.",
+        "Late beats never. Turn one in and feel the weight lift.",
+        "Start with the smallest one. Momentum does the rest.",
+        "Future you is cheering. Open Orbit and pick one.",
+        "One down = XP + a streak. Let's go."
+    ]
+
     private let stages: [(seconds: TimeInterval, tag: String)] = [
         (24 * 3600, "1d"), (3 * 3600, "3h"), (3600, "1h"), (15 * 60, "15m")
     ]
@@ -86,7 +95,7 @@ final class NotificationScheduler: NSObject, UNUserNotificationCenterDelegate {
             while n < 14, t < now.addingTimeInterval(48 * 3600) {
                 if snoozes["nag"].map({ $0 > t }) != true {
                     let c = content(title: missing.count == 1 ? "1 missing assignment" : "\(missing.count) missing assignments",
-                                    subtitle: "", body: "Still open: \(names)\(more). Knock one out now.", id: missing[0].id)
+                                    subtitle: "", body: "Still open: \(names)\(more). " + Self.nudges[n % Self.nudges.count], id: missing[0].id)
                     c.interruptionLevel = .timeSensitive
                     c.threadIdentifier = "missing"
                     requests.append((t, request("\(prefix)nag.\(n)", c, at: t)))

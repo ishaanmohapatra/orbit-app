@@ -76,6 +76,13 @@ struct ItemDetailView: View {
                                 Label(item.isDone ? "Mark not done" : "Mark done", systemImage: item.isDone ? "arrow.uturn.backward" : "checkmark")
                                     .frame(maxWidth: .infinity)
                             }.buttonStyle(.borderedProminent).tint(.primary).controlSize(.large)
+                            Button {
+                                AppRouter.shared.focusID = item.externalID
+                                dismiss()
+                                Task { try? await Task.sleep(nanoseconds: 450_000_000); AppRouter.shared.showFocus = true }
+                            } label: {
+                                Label("Start a focus session", systemImage: "timer").frame(maxWidth: .infinity)
+                            }.buttonStyle(.bordered).controlSize(.large)
                             Button { NotificationScheduler.shared.snooze(item.externalID); Task { await sync.afterChange() }; dismiss() } label: {
                                 Label("Snooze reminders 1 hour", systemImage: "moon.zzz").frame(maxWidth: .infinity)
                             }.buttonStyle(.bordered).controlSize(.large)

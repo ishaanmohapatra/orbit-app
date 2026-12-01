@@ -24,6 +24,10 @@ struct RootView: View {
     @State private var showSettings = false
     @State private var showSignIn = false
     @State private var detail: Assignment?
+    @State private var knownDone: Set<String> = []
+    @State private var primed = false
+    @AppStorage("onboarded") private var onboarded = false
+    @State private var showOnboarding = false
 
     private var missingCount: Int { all.filter(\.isLate).count }
     private var unread: Int { all.filter { $0.kind.isFeed && !$0.isRead }.count }
@@ -31,6 +35,14 @@ struct RootView: View {
     var body: some View {
         content
             .tint(Orbit.signal)
+            .overlay(alignment: .top) { CelebrationOverlay() }
+            .sheet(isPresented: $router.showPlanner) { PlannerView() }
+            .sheet(isPresented: $router.showFocus) { FocusView(item: all.first { $0.externalID == router.focusID }) }
+            #if os(iOS)
+            .fullScreenCover(isPresented: $showOnboarding) { OnboardingView().environmentObject(sync) }
+            #else
+            .sheet(isPresented: $showOnboarding) { OnboardingView().environmentObject(sync).frame(width: 560, height: 680) }
+            #endif
             .sheet(item: $detail) { a in ItemDetailView(item: a).environmentObject(sync) }
             .sheet(isPresented: $router.showAdd) { EditAssignmentView(assignment: nil) }
             .sheet(isPresented: $showSignIn) { SchoologySignInView().environmentObject(sync) }
@@ -47,11 +59,32 @@ struct RootView: View {
             }
             .onChange(of: router.showSettings) { _, v in if v { showSettings = true; router.showSettings = false } }
             .onChange(of: router.showSignIn) { _, v in if v { showSignIn = true; router.showSignIn = false } }
-            .onChange(of: all.map(\.updatedAt)) { _, _ in Task { await sync.afterChange() } }
+            .onChange(of: all.map(\.updatedAt)) { _, _ in
+                rewardNewlyDone()
+                Task { await sync.afterChange() }
+            }
             .task {
+                knownDone = Set(all.filter(\.isDone).map(\.externalID)); primed = true
+                if !onboarded { showOnboarding = true; return }
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 if (sync.defaults.string(forKey: SyncEngine.schoologyStatusKey) ?? "") != "ok" && all.isEmpty { showSignIn = true }
             }
+    }
+
+    /// Awards XP and celebrates whenever something gets checked off, wherever it happened.
+    private func rewardNewlyDone() {
+        guard primed else { return }
+        let doneNow = all.filter(\.isDone)
+        let fresh = doneNow.filter { !knownDone.contains($0.externalID) && ($0.doneAt.map { Date().timeIntervalSince($0) < 15 } ?? false) }
+        knownDone = Set(doneNow.map(\.externalID))
+        guard !fresh.isEmpty else { return }
+        let missingLeft = all.filter(\.isLate).count
+        var last: ProgressStore.Reward?
+        var total = 0
+        for a in fresh { let r = ProgressStore.shared.complete(a, missingLeft: missingLeft); total += r.xp; last = r }
+        if let r = last {
+            Celebration.shared.show(ProgressStore.Reward(xp: total, message: r.message, leveledUp: r.leveledUp, newBadges: r.newBadges))
+        }
     }
 
     @ViewBuilder private var content: some View {

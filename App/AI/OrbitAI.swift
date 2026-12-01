@@ -127,6 +127,10 @@ final class OrbitAI: ObservableObject {
         await answer("Summarize what teachers posted recently (TEACHER UPDATES). Group by class, one or two bullets each, and call out anything that changes a due date, announces a test, or asks the student to do something.", history: []).0
     }
 
+    func summarizeTip() async -> String {
+        await answer("In one or two encouraging sentences, give the single most useful tip for tonight's work session, naming the assignment to start with.", history: [], short: true).0
+    }
+
     func clearChat() { messages.removeAll() }
 
     // MARK: - Engines

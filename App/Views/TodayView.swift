@@ -9,6 +9,8 @@ struct TodayView: View {
     @StateObject private var briefingVoice = Briefing.shared
     @Query private var all: [Assignment]
     @State private var doneTick = 0
+    @StateObject private var progress = ProgressStore.shared
+    @ObservedObject private var router = AppRouter.shared
 
     var open: (Assignment) -> Void
     var go: (OrbitTab) -> Void
@@ -38,8 +40,11 @@ struct TodayView: View {
                 }
                 UpdateBanner()
                 briefingCard
+                quickActions
                 if let n = next { doNext(n) }
                 if !missing.isEmpty { missingStrip }
+                if !Insights.headsUp(all).isEmpty { headsUpSection }
+                workloadCard
                 weekTimeline
                 radarCard
             }
@@ -64,10 +69,12 @@ struct TodayView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                Text(greeting).font(.system(size: 32, weight: .bold, design: .rounded))
-                Text(summaryLine).font(.subheadline).foregroundStyle(.secondary)
+                Text(greeting).font(.system(size: 34, weight: .bold, design: .rounded))
+                Text(Encourage.greetingSubline(missing: missing.count, dueToday: dueToday, streak: progress.streak))
+                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                NavigationLink { BadgesView() } label: { LevelChip() }.buttonStyle(.plain).padding(.top, 2)
             }
             Spacer()
             ProgressRing(done: week.done, total: week.total)
@@ -79,6 +86,8 @@ struct TodayView: View {
         let h = Calendar.current.component(.hour, from: Date())
         return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
     }
+
+    private var dueToday: Int { work.filter { !$0.isLate && ($0.due.map { Calendar.current.isDateInToday($0) } ?? false) }.count }
 
     private var summaryLine: String {
         let due24 = work.filter { ($0.due ?? .distantFuture).timeIntervalSinceNow < 86400 && !$0.isLate }.count
@@ -157,11 +166,104 @@ struct TodayView: View {
                         Label("Done", systemImage: "checkmark").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
+                    Button { router.focusID = a.externalID; router.showFocus = true } label: {
+                        Label("Focus", systemImage: "timer").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered).controlSize(.large)
                     if let u = a.url {
-                        Link(destination: u) { Label("Open", systemImage: "arrow.up.right").frame(maxWidth: .infinity) }
+                        Link(destination: u) { Image(systemName: "arrow.up.right").frame(width: 30) }
                             .buttonStyle(.bordered).controlSize(.large)
                     }
                 }
+            }
+        }
+    }
+
+    // MARK: quick actions
+
+    private var quickActions: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                quick("Plan my evening", "calendar.badge.plus", .blue) { router.showPlanner = true }
+                quick("Focus 25", "timer", .purple) { router.focusID = next?.externalID; router.showFocus = true }
+                quick("Ask Orbit", "sparkles", Orbit.signal) { go(.ask) }
+                quick("Missing", "exclamationmark.triangle", Orbit.late) { go(.work) }
+                quick("Add", "plus", .green) { router.showAdd = true }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func quick(_ title: String, _ symbol: String, _ tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                    .frame(width: 30, height: 30).background(Circle().fill(tint.gradient))
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            }
+            .padding(.leading, 6).padding(.trailing, 14).padding(.vertical, 6)
+            .background(.regularMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: heads up
+
+    private var headsUpSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: "Heads up", detail: "from teachers")
+            ForEach(Insights.headsUp(all).prefix(4)) { a in
+                Button { a.isRead = true; open(a) } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Text(Insights.keyword(in: a)).font(.caption.weight(.heavy)).foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Capsule().fill(Orbit.color(for: a.course).gradient))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(a.body ?? a.title).font(.subheadline).lineLimit(3).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                            Text("\(a.author ?? "Teacher") · \(a.course)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        if !a.isRead { Circle().fill(.blue).frame(width: 8, height: 8) }
+                    }
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: workload heatmap
+
+    private var workloadCard: some View {
+        let days = Insights.workload(all)
+        let peak = max(days.map(\.1).max() ?? 1, 1)
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Workload, next 2 weeks").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    if let busiest = days.max(by: { $0.1 < $1.1 }), busiest.1 >= 3 {
+                        Text("Busiest: \(busiest.0.formatted(.dateTime.weekday(.abbreviated).day()))").font(.caption).foregroundStyle(Orbit.signal)
+                    }
+                }
+                HStack(alignment: .bottom, spacing: 5) {
+                    ForEach(days, id: \.0) { d in
+                        VStack(spacing: 4) {
+                            if d.1 > 0 { Text("\(d.1)").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(.secondary) }
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(d.1 == 0 ? AnyShapeStyle(Color.primary.opacity(0.06))
+                                      : AnyShapeStyle(LinearGradient(colors: [Orbit.signal.opacity(0.45 + 0.55 * Double(d.1) / Double(peak)), .pink.opacity(0.7)], startPoint: .bottom, endPoint: .top)))
+                                .frame(height: 8 + 62 * CGFloat(d.1) / CGFloat(peak))
+                                .overlay(alignment: .top) { if d.2 { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.white).padding(.top, 3) } }
+                            Text(d.0.formatted(.dateTime.weekday(.narrow))).font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Calendar.current.isDateInToday(d.0) ? Orbit.signal : .secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .frame(height: 100, alignment: .bottom)
+                Text("★ marks a test day. Start big work two days early on the tall bars.").font(.caption2).foregroundStyle(.secondary)
             }
         }
     }
