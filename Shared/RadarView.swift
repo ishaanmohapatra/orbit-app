@@ -37,7 +37,7 @@ struct RadarView: View {
                         wedge.addArc(center: c, radius: R, startAngle: .radians(a.radians - .pi * 32 / 180), endAngle: a, clockwise: false)
                         wedge.closeSubpath()
                         ctx.fill(wedge, with: .linearGradient(Gradient(colors: [Orbit.signal.opacity(0), Orbit.signal.opacity(0.22)]),
-                                                              startPoint: c, endPoint: CGPoint(x: c.x + R * cos(a.radians), y: c.y + R * sin(a.radians))))
+                                                              startPoint: c, endPoint: CGPoint(x: c.x + R * CGFloat(cos(a.radians)), y: c.y + R * CGFloat(sin(a.radians)))))
                     }
                     // sector dividers
                     let courses = sectors
@@ -45,8 +45,8 @@ struct RadarView: View {
                         for i in courses.indices {
                             let ang = sectorStart(i, of: courses.count)
                             var p = Path()
-                            p.move(to: CGPoint(x: c.x + r0 * cos(ang), y: c.y + r0 * sin(ang)))
-                            p.addLine(to: CGPoint(x: c.x + R * cos(ang), y: c.y + R * sin(ang)))
+                            p.move(to: CGPoint(x: c.x + r0 * CGFloat(cos(ang)), y: c.y + r0 * CGFloat(sin(ang))))
+                            p.addLine(to: CGPoint(x: c.x + R * CGFloat(cos(ang)), y: c.y + R * CGFloat(sin(ang))))
                             ctx.stroke(p, with: .color(.secondary.opacity(0.18)), lineWidth: 1)
                         }
                     }
@@ -119,7 +119,7 @@ struct RadarView: View {
                 let late = it.isMissing || hours < 0
                 let ang = sectorStart(ci, of: n) + span * (Double(gi) + 0.5) / Double(group.count)
                 let r = radius(hours: late ? 0 : hours, R: R, r0: r0)
-                let p = CGPoint(x: c.x + r * cos(ang), y: c.y + r * sin(ang))
+                let p = CGPoint(x: c.x + r * CGFloat(cos(ang)), y: c.y + r * CGFloat(sin(ang)))
                 let size: CGFloat = hours < 24 ? 6.5 : hours < 72 ? 5 : 4
                 out.append(Blip(id: it.id, point: p, size: size,
                                 color: late ? Orbit.late : Orbit.color(for: course),
