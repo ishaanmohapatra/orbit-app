@@ -1,0 +1,59 @@
+name: Build Orbit
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app || sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | tail -1)"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate && mkdir -p build
+
+      - name: Build unsigned iOS app
+        run: |
+          set -o pipefail
+          xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/Orbit.xcarchive archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee build/ios.log | grep -E "error:|warning: unre|BUILD|ARCHIVE" || true
+          test -d build/Orbit.xcarchive/Products/Applications/Orbit.app
+      - name: Package IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/Orbit.xcarchive/Products/Applications/Orbit.app build/Payload/
+          cd build && zip -qry Orbit.ipa Payload
+
+      - name: Build Mac app (ad-hoc signed)
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build/mac \
+            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" 2>&1 | tee build/mac.log | grep -E "error:|BUILD" || true
+          APP=$(find build/mac/Build/Products/Release -maxdepth 1 -name "Orbit.app" | head -1)
+          test -n "$APP" && ditto -c -k --keepParent "$APP" build/Orbit-mac.zip
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: build/*.log
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbit-ipa
+          path: build/Orbit.ipa
+      - name: Upload Mac app
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbit-mac
+          path: build/Orbit-mac.zip
+          if-no-files-found: ignore
